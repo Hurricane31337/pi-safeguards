@@ -14,12 +14,16 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { type Static, Type } from "typebox";
 import { commandState, loadSafeguardsSettings, PSEUDO_COMMANDS } from "../settings.ts";
 import { executeShellCommand, SUPPORTED_COMMANDS } from "./execute.ts";
+import { withExternalTimeout } from "./external.ts";
 import { truncateShellOutput } from "./output.ts";
 
 const bashSchema = Type.Object({
 	command: Type.String({ description: "The shell command to execute." }),
 	timeout: Type.Optional(
-		Type.Number({ description: "Timeout ms (not enforced in emulation, accepted for API compatibility)." }),
+		Type.Number({
+			description:
+				"Time limit in ms for external programs this command starts (default 10 minutes, max 60). The agent waits while one runs.",
+		}),
 	),
 });
 
@@ -158,7 +162,10 @@ export function createEmulatedBashTool(root: string): ToolDefinition<typeof bash
 			const cwd = ctx?.cwd ?? root;
 			try {
 				// Pipe stages see the full stream; only the final result is capped.
-				const output = truncateShellOutput(executeShellCommand(command, cwd, cwd));
+				// The bash tool's timeout bounds every external program in this call (external.ts).
+				const output = truncateShellOutput(
+					withExternalTimeout(params.timeout, () => executeShellCommand(command, cwd, cwd)),
+				);
 				return {
 					content: [{ type: "text", text: output || "(no output)" }],
 					details: { command },

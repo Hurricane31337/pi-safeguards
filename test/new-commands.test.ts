@@ -309,3 +309,22 @@ describe("/tmp", () => {
 		expect(run(`cat ${join(tmpdir(), "elsewhere.txt").replace(/\\/g, "/")}`)).toContain("Access denied");
 	});
 });
+
+describe("external programs", () => {
+	it("stops a program at the time limit instead of freezing the agent", async () => {
+		const { withExternalTimeout } = await import("../src/shell/external.js");
+		const node = `"${process.execPath}"`;
+		const started = Date.now();
+		const output = withExternalTimeout(500, () => runAllowingAll(`${node} -e "setTimeout(() => {}, 20000)"`));
+		expect(Date.now() - started).toBeLessThan(10_000);
+		expect(output).toContain("abgebrochen (Zeitlimit)");
+		expect(
+			withExternalTimeout(500, () => runAllowingAll(`${node} -e "setTimeout(() => {}, 20000)"; echo $?`)),
+		).toMatch(/124$/);
+	});
+
+	it("gives a program an empty stdin, so one that reads it ends", () => {
+		const node = `"${process.execPath}"`;
+		expect(runAllowingAll(`${node} -e "process.stdin.on('end', () => console.log('eof')).resume()"`)).toBe("eof");
+	});
+});
