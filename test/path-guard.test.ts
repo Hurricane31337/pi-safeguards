@@ -115,4 +115,19 @@ describe("path guard", () => {
 			expect((await guard(root, path)("read", { file_path: outside() }))?.block).toBe(true);
 		});
 	});
+
+	it("judges the path pi will open: ~, @, MSYS drive paths and file:// URLs", async () => {
+		const call = guard(root);
+		for (const sneaky of [
+			"~/.ssh/id_rsa",
+			"~",
+			"@C:/Windows/win.ini",
+			"@../outside.txt",
+			"file:///C:/Windows/win.ini",
+		]) {
+			expect((await call("read", { path: sneaky }))?.block, sneaky).toBe(true);
+		}
+		if (process.platform === "win32") expect((await call("read", { path: "/c/Windows/win.ini" }))?.block).toBe(true);
+		expect(await call("read", { path: "@src/a.txt" })).toBeUndefined();
+	});
 });

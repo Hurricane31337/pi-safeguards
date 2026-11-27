@@ -76,6 +76,20 @@ export function registerConfirmGuard(pi: ExtensionAPI, settingsPath?: string): v
 			return confirmOrBlock(ctx, `Der Agent möchte ausführen:\n\n${command}`);
 		}
 
+		// pi's own `powershell` tool (opt-in since pi 1.x, e.g. defaultTools ["+powershell"])
+		// is a real shell: it would bypass the emulator and the path sandbox entirely. It is
+		// judged exactly like `powershell ...` typed into the emulated bash - the
+		// "powershell" entry, else defaultPolicy (shipped: ask).
+		if (event.toolName === "powershell") {
+			const shellState = state("powershell", settings);
+			if (shellState === "deny") {
+				return { block: true, reason: "'powershell' ist deaktiviert (Einstellungen)." };
+			}
+			if (shellState !== "ask") return undefined;
+			const input = event.input as { command?: string } | undefined;
+			return confirmOrBlock(ctx, `Der Agent möchte in PowerShell ausführen:\n\n${input?.command ?? ""}`);
+		}
+
 		if (NATIVE_TOOLS_WITH_BASH_EQUIVALENT.has(event.toolName)) {
 			const toolState = state(event.toolName, settings);
 			if (toolState === "deny") {

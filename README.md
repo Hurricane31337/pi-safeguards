@@ -274,6 +274,20 @@ back, so `read` may reach a log this extension wrote — and only those (see `sr
 
 ## Gotchas
 
+- **The guard judges the path pi opens, not the raw argument.** pi's file tools strip a leading
+  `@`, expand `~`, convert Git-Bash drive paths (`/c/Users/...`) and decode `file://` URLs before
+  opening (`normalizePath` in pi's `utils/paths.ts`). The guard used to resolve the raw text, so
+  `read ~/.ssh/id_rsa` and `read @C:/Windows/win.ini` were judged as `<project>/~/...` - inside - while
+  pi read the real file outside. `normalizeLikePi` (`src/paths.ts`) mirrors pi's normalisation, which
+  is not publicly exported; re-check it against `utils/paths.ts` on every pi upgrade.
+- **pi's `powershell` tool is a real shell.** It is opt-in in pi 1.x (`defaultTools: ["+powershell"]`
+  or `--tools +powershell`) and would bypass the emulator and the path sandbox. `confirm-guard.ts`
+  judges it like `powershell ...` typed into the emulated bash: the `powershell` entry, else
+  `defaultPolicy` (shipped `ask`).
+- **codemode calls are guarded too.** pi 1.x's built-in codemode runs model-written JavaScript that
+  calls tools through `ctx.executeTool()`; those nested calls go through the same `tool_call` hooks
+  (with `parentToolCallId`), so the path guard and the policy apply to them unchanged. MCP tools
+  (pi's built-in MCP, servers from the user's `mcp.json`) are not file tools and are not confined.
 - **The whitelist is the boundary, not the path check.** The path check exists because commands take
   paths; the reason it holds is that nothing in `src/shell/` can execute anything it did not resolve
   itself. Adding a command that shells out, evaluates a script or follows a config file removes that

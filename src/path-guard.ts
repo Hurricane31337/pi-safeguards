@@ -17,7 +17,7 @@
 
 import { isAbsolute, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { isInTmp, isOutside, isSpilled, mapVirtualPath } from "./paths.ts";
+import { isInTmp, isOutside, isSpilled, mapVirtualPath, normalizeLikePi } from "./paths.ts";
 import { commandState, loadSafeguardsSettings, READ_OUTSIDE_COMMAND } from "./settings.ts";
 import { SUPPORTED_COMMANDS } from "./shell/execute.ts";
 
@@ -40,8 +40,10 @@ export function registerPathGuard(pi: ExtensionAPI, settingsPath?: string): void
 		// pi's tool_call hook may mutate the input; the tool then sees the real path.
 		const mapped = mapVirtualPath(requested);
 		if (mapped !== requested) input[key] = mapped;
+		// Judge the path pi will actually open (`~`, `@`, /c/..., file://), not the raw text.
+		const opened = normalizeLikePi(mapped);
 
-		const absolute = isAbsolute(mapped) ? mapped : resolve(ctx.cwd, mapped);
+		const absolute = isAbsolute(opened) ? opened : resolve(ctx.cwd, opened);
 
 		// Truncated shell output lives in the temp dir. pi's own bash points the
 		// model at those files, so reading one back is expected behaviour, not

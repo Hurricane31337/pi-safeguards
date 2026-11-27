@@ -1,7 +1,12 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type {
+	ExtensionAPI,
+	ExtensionContext,
+	ExtensionToolContext,
+	ToolDefinition,
+} from "@earendil-works/pi-coding-agent";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import piSafeguards from "../src/index.js";
 
@@ -63,7 +68,7 @@ describe("extension wiring", () => {
 		const [bash] = load(root).tools;
 		const result = await bash.execute("call-1", { command: "cat hello.txt" }, undefined, undefined, {
 			cwd: root,
-		} as ExtensionContext);
+		} as ExtensionToolContext);
 
 		expect(result.content).toEqual([{ type: "text", text: "hello\n" }]);
 		expect(result.details).toEqual({ command: "cat hello.txt" });
@@ -73,7 +78,7 @@ describe("extension wiring", () => {
 		const [bash] = load(root).tools;
 		const result = await bash.execute("call-2", { command: "echo" }, undefined, undefined, {
 			cwd: root,
-		} as ExtensionContext);
+		} as ExtensionToolContext);
 		expect(result.content).toEqual([{ type: "text", text: "(no output)" }]);
 	});
 
@@ -82,14 +87,16 @@ describe("extension wiring", () => {
 		const [bash] = load(root).tools;
 		const result = await bash.execute("call-3", { command: "cat dupes.txt | uniq" }, undefined, undefined, {
 			cwd: root,
-		} as ExtensionContext);
+		} as ExtensionToolContext);
 		expect(result.content).toEqual([{ type: "text", text: "a\nb" }]);
 	});
 
 	it("feeds a heredoc to a built-in command end to end through the registered tool", async () => {
 		const [bash] = load(root).tools;
 		const command = "wc -l <<'EOF'\none\ntwo\nthree\nEOF";
-		const result = await bash.execute("call-4", { command }, undefined, undefined, { cwd: root } as ExtensionContext);
+		const result = await bash.execute("call-4", { command }, undefined, undefined, {
+			cwd: root,
+		} as ExtensionToolContext);
 		expect((result.content[0] as { text: string }).text.trim()).toBe("3");
 	});
 
@@ -104,7 +111,7 @@ describe("extension wiring", () => {
 			{ command: "cat authors.txt | sort | uniq -c" },
 			undefined,
 			undefined,
-			{ cwd: root } as ExtensionContext,
+			{ cwd: root } as ExtensionToolContext,
 		);
 		const text = (result.content[0] as { text: string }).text;
 		expect(text.split("\n").map((line) => line.trim())).toEqual(["3 alice", "2 bob"]);
@@ -114,7 +121,7 @@ describe("extension wiring", () => {
 		const [bash] = load(root).tools;
 		const result = await bash.execute("call-6", { command: "head -n 1 authors.txt" }, undefined, undefined, {
 			cwd: root,
-		} as ExtensionContext);
+		} as ExtensionToolContext);
 		expect((result.content[0] as { text: string }).text).toBe("alice");
 	});
 });

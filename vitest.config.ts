@@ -43,6 +43,8 @@ function piAliases(root: string) {
 	return [...subpaths, ...bare];
 }
 
+const SOURCE_CONDITIONS = ["source", "module", "node", "import", "default"];
+
 export default defineConfig({
 	test: {
 		include: ["test/**/*.test.ts"],
@@ -55,5 +57,9 @@ export default defineConfig({
 	},
 	resolve: {
 		alias: piRoot ? piAliases(piRoot) : [],
+		// Newer pi workspace packages (pi-schema, pi-codemode, pi-mcp, pi-env) are not
+		// built in a checkout; their exports carry a "source" condition pointing at src.
+		conditions: SOURCE_CONDITIONS,
 	},
+	ssr: { resolve: { conditions: SOURCE_CONDITIONS } },
 });

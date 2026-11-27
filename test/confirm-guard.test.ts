@@ -357,4 +357,24 @@ describe("confirm guard", () => {
 			expect(confirm).not.toHaveBeenCalled();
 		});
 	});
+
+	describe("pi's powershell tool", () => {
+		it("asks by default, like powershell in the emulated bash", async () => {
+			rmSync(settingsPath, { force: true });
+			const confirm = vi.fn(async (_title: string, _message: string) => false);
+			const result = await guard()("powershell", { command: "Remove-Item x" }, { hasUI: true, ui: { confirm } });
+			expect(confirm).toHaveBeenCalledOnce();
+			expect(confirm.mock.calls[0]?.[1]).toContain("Remove-Item x");
+			expect(result?.block).toBe(true);
+		});
+
+		it("follows a powershell entry: deny blocks without asking, allow runs", async () => {
+			const confirm = vi.fn(async () => true);
+			writeSettings({ commands: { powershell: "deny" }, defaultPolicy: "allow" });
+			expect((await guard()("powershell", { command: "dir" }, { hasUI: true, ui: { confirm } }))?.block).toBe(true);
+			writeSettings({ commands: { powershell: "allow" }, defaultPolicy: "deny" });
+			expect(await guard()("powershell", { command: "dir" }, { hasUI: true, ui: { confirm } })).toBeUndefined();
+			expect(confirm).not.toHaveBeenCalled();
+		});
+	});
 });

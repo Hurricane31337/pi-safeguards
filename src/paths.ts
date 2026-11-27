@@ -9,8 +9,9 @@
  */
 
 import { mkdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const isWindows = process.platform === "win32";
 
@@ -74,6 +75,40 @@ export function mapVirtualPath(path: string): string {
 /** `resolve(cwd, path)` with `/tmp` mapped (see TMP_ROOT). */
 export function resolvePath(cwd: string, path: string): string {
 	return resolve(cwd, mapVirtualPath(path));
+}
+
+const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
+
+/**
+ * A file tool's path argument as pi itself will open it - pi's normalizePath
+ * (utils/paths.ts) with the options its file tools pass (resolveToCwd): unicode
+ * spaces normalised, a leading `@` stripped, Git-Bash/MSYS drive paths
+ * (`/c/Users/...`) converted on Windows, `~` expanded and `file://` URLs decoded.
+ *
+ * The guard must judge the same path pi opens. Resolving the raw argument instead
+ * let `~/.ssh/id_rsa` and `@C:/Windows/win.ini` through as "inside the project"
+ * (`<project>/~/...`) while pi read the real file outside it. Not part of pi's
+ * public exports, so mirrored here; check it against utils/paths.ts on upgrades.
+ */
+export function normalizeLikePi(input: string): string {
+	let normalized = input.replace(UNICODE_SPACES, " ");
+	if (normalized.startsWith("@")) normalized = normalized.slice(1);
+	if (isWindows && normalized.startsWith("/") && !normalized.startsWith("//") && !normalized.includes("\\")) {
+		const drive = /^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i.exec(normalized);
+		if (drive) normalized = `${drive[1].toUpperCase()}:\\${drive[2]?.replaceAll("/", "\\") ?? ""}`;
+	}
+	if (normalized === "~") return homedir();
+	if (normalized.startsWith("~/") || (isWindows && normalized.startsWith("~\\"))) {
+		return join(homedir(), normalized.slice(2));
+	}
+	if (/^file:\/\//.test(normalized)) {
+		try {
+			return fileURLToPath(normalized);
+		} catch {
+			return normalized;
+		}
+	}
+	return normalized;
 }
 
 /** True for TMP_ROOT and everything below it. */
