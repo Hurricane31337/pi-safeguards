@@ -19,6 +19,7 @@ function load(cwd: string) {
 	const tools: ToolDefinition[] = [];
 	const events: string[] = [];
 	const commands: string[] = [];
+	const flags: string[] = [];
 	const api = {
 		on: (event: string) => {
 			events.push(event);
@@ -28,6 +29,9 @@ function load(cwd: string) {
 		},
 		registerCommand: (name: string) => {
 			commands.push(name);
+		},
+		registerFlag: (name: string) => {
+			flags.push(name);
 		},
 	} as unknown as ExtensionAPI;
 

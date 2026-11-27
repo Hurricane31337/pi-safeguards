@@ -20,6 +20,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isInTmp, isOutside, isSpilled, mapVirtualPath, normalizeLikePi } from "./paths.ts";
 import { commandState, loadSafeguardsSettings, READ_OUTSIDE_COMMAND } from "./settings.ts";
 import { SUPPORTED_COMMANDS } from "./shell/execute.ts";
+import { confirmOrRefuse } from "./unattended.ts";
 
 // read_image is pi-improved's image reader; guarding a tool that is not loaded costs nothing.
 const GUARDED_TOOLS = new Set(["read", "read_image", "write", "edit", "grep", "find", "ls"]);
@@ -66,13 +67,12 @@ export function registerPathGuard(pi: ExtensionAPI, settingsPath?: string): void
 				reason: `${denied.reason} Reading outside the project is disabled (setting "${READ_OUTSIDE_COMMAND}").`,
 			};
 		}
-		if (!ctx.hasUI) {
-			return { block: true, reason: `${denied.reason} Confirmation required, but no UI is available.` };
-		}
-		const approved = await ctx.ui.confirm(
+		return confirmOrRefuse(
+			pi,
+			ctx,
+			event.toolName,
 			"Lesen außerhalb des Projekts",
 			`Der Agent möchte mit "${event.toolName}" außerhalb des Projektverzeichnisses lesen:\n\n${absolute}`,
 		);
-		return approved ? undefined : { block: true, reason: "Vom Benutzer abgelehnt." };
 	});
 }

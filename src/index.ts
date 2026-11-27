@@ -33,6 +33,7 @@ import { createSafeguardGrepTool } from "./grep/tool.ts";
 import { registerPathGuard } from "./path-guard.ts";
 import { migrateSafeguardsSettings } from "./settings.ts";
 import { createEmulatedBashTool } from "./shell/tool.ts";
+import { registerUnattendedFlag } from "./unattended.ts";
 
 export default function piSafeguards(pi: ExtensionAPI, ctx?: ExtensionContext) {
 	const cwd = ctx?.cwd ?? process.cwd();
@@ -41,6 +42,7 @@ export default function piSafeguards(pi: ExtensionAPI, ctx?: ExtensionContext) {
 	// command a newer release added to the shipped table.
 	migrateSafeguardsSettings();
 
+	registerUnattendedFlag(pi);
 	registerPathGuard(pi);
 	registerConfirmGuard(pi);
 	registerSafeguardsCommand(pi);

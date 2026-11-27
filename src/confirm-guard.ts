@@ -25,23 +25,22 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { commandState, isMcpTool, loadSafeguardsSettings, mcpToolState, type SafeguardsSettings } from "./settings.ts";
 import { SUPPORTED_COMMANDS } from "./shell/execute.ts";
 import { programsIn } from "./shell/plan.ts";
+import { confirmOrRefuse } from "./unattended.ts";
 
 /** Native pi tool names that duplicate an emulated bash command (see module doc). */
 const NATIVE_TOOLS_WITH_BASH_EQUIVALENT = new Set(["grep", "find", "ls"]);
 
-/** Asks the user, failing closed with no UI to ask; shared by both tool_call cases. */
-async function confirmOrBlock(
+/**
+ * Asks the user - or, in unattended mode, refuses and logs (unattended.ts) - failing
+ * closed with no UI to ask. Shared by every tool_call case below.
+ */
+function confirmOrBlock(
+	pi: ExtensionAPI,
 	ctx: ExtensionContext,
+	tool: string,
 	message: string,
 ): Promise<{ block: true; reason: string } | undefined> {
-	// No host to ask means no way to get a real answer - fail closed rather than
-	// either hang or silently run something the user asked to be asked about
-	// (the same fallback pi's own permission-gate.ts example uses).
-	if (!ctx.hasUI) {
-		return { block: true, reason: "Bestätigung erforderlich, aber keine UI verfügbar - Befehl abgelehnt." };
-	}
-	const approved = await ctx.ui.confirm("Befehl bestätigen", message);
-	return approved ? undefined : { block: true, reason: "Vom Benutzer abgelehnt." };
+	return confirmOrRefuse(pi, ctx, tool, "Befehl bestätigen", message);
 }
 
 function state(program: string, settings: SafeguardsSettings) {
@@ -73,7 +72,7 @@ export function registerConfirmGuard(pi: ExtensionAPI, settingsPath?: string): v
 			}
 
 			if (!states.includes("ask")) return undefined;
-			return confirmOrBlock(ctx, `Der Agent möchte ausführen:\n\n${command}`);
+			return confirmOrBlock(pi, ctx, "bash", `Der Agent möchte ausführen:\n\n${command}`);
 		}
 
 		// pi's own `powershell` tool (opt-in since pi 1.x, e.g. defaultTools ["+powershell"])
@@ -87,7 +86,12 @@ export function registerConfirmGuard(pi: ExtensionAPI, settingsPath?: string): v
 			}
 			if (shellState !== "ask") return undefined;
 			const input = event.input as { command?: string } | undefined;
-			return confirmOrBlock(ctx, `Der Agent möchte in PowerShell ausführen:\n\n${input?.command ?? ""}`);
+			return confirmOrBlock(
+				pi,
+				ctx,
+				"powershell",
+				`Der Agent möchte in PowerShell ausführen:\n\n${input?.command ?? ""}`,
+			);
 		}
 
 		// MCP tools (pi's built-in MCP). Calls made from codemode scripts arrive here too,
@@ -99,7 +103,12 @@ export function registerConfirmGuard(pi: ExtensionAPI, settingsPath?: string): v
 			}
 			if (mcpState !== "ask") return undefined;
 			const argsText = JSON.stringify(event.input ?? {}, null, 2);
-			return confirmOrBlock(ctx, `Der Agent möchte das MCP-Werkzeug "${event.toolName}" aufrufen:\n\n${argsText}`);
+			return confirmOrBlock(
+				pi,
+				ctx,
+				event.toolName,
+				`Der Agent möchte das MCP-Werkzeug "${event.toolName}" aufrufen:\n\n${argsText}`,
+			);
 		}
 
 		if (NATIVE_TOOLS_WITH_BASH_EQUIVALENT.has(event.toolName)) {
@@ -110,7 +119,12 @@ export function registerConfirmGuard(pi: ExtensionAPI, settingsPath?: string): v
 			if (toolState !== "ask") return undefined;
 
 			const argsText = JSON.stringify(event.input ?? {}, null, 2);
-			return confirmOrBlock(ctx, `Der Agent möchte das Werkzeug "${event.toolName}" aufrufen:\n\n${argsText}`);
+			return confirmOrBlock(
+				pi,
+				ctx,
+				event.toolName,
+				`Der Agent möchte das Werkzeug "${event.toolName}" aufrufen:\n\n${argsText}`,
+			);
 		}
 
 		return undefined;

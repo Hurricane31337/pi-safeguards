@@ -171,6 +171,16 @@ tool's input so pi's `read`/`write`/`edit` see the real path, and for external p
 `/tmp/...` (or `--opt=/tmp/...`) are rewritten before spawning. TMP_ROOT is the one writable place outside the
 project (`isBlocked` exempts it); the rest of the temp dir stays out of reach.
 
+## Unattended mode (`--unattended <log-file>`, `src/unattended.ts`)
+
+For runs nobody watches (pi-improved's autopilot, started by the IDE's detached runner):
+every "ask" - a command, a redirect, reading outside the project, an MCP tool, the powershell
+tool - is refused without opening a dialog, with a reason that tells the model to work without
+it or report the run as blocked, and the request is appended to the log file as one JSON line
+(`{ time, tool, question }`) for the developer to review. "allow" and "deny" are unchanged:
+unattended mode never grants anything. Every approval goes through `confirmOrRefuse`, so no
+prompt path can bypass it.
+
 ## MCP tools
 
 pi 1.x connects the MCP servers of the agent directory's `mcp.json` itself (its built-in MCP
