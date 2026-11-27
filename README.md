@@ -171,6 +171,21 @@ tool's input so pi's `read`/`write`/`edit` see the real path, and for external p
 `/tmp/...` (or `--opt=/tmp/...`) are rewritten before spawning. TMP_ROOT is the one writable place outside the
 project (`isBlocked` exempts it); the rest of the temp dir stays out of reach.
 
+## MCP tools
+
+pi 1.x connects the MCP servers of the agent directory's `mcp.json` itself (its built-in MCP
+extension; the Visual Studio settings window edits that file). Their tools (`mcp__<server>__<tool>`,
+plus the resource tools `list_mcp_resources`, `list_mcp_resource_templates`, `read_mcp_resource`)
+are external programs or services, out of reach of the path sandbox, so every call is judged by
+`confirm-guard.ts`:
+
+- a per-server entry `mcp__<server>` (`mcpPolicyKey`: pi's namespace, `-` becomes `_`) when one
+  prefixes the tool name - the longest one, so `mcp__dev_radius` beats `mcp__dev`;
+- else the `mcp` entry, shipped `ask`.
+
+Resource tools reach every server, so only `mcp` applies to them. Calls a codemode script makes
+pass the same hook (with `parentToolCallId`), so codemode cannot reach a tool the policy denies.
+
 ## Why this is not in pi-improved
 
 `pi-improved` is installed globally (`pi install ./pi-improved`) and is therefore loaded by every
@@ -208,7 +223,7 @@ change made through `/safeguards` takes effect on the very next `bash`/`grep`/`f
 same session — no restart needed.
 
 `/safeguards` with no arguments also lists every **pseudo-command** (`PSEUDO_COMMANDS` in
-`src/settings.ts` — `"redirect"` and `"read-outside"`, see below) that has no explicit override yet, under
+`src/settings.ts` — `"redirect"`, `"read-outside"` and `"mcp"`, see below) that has no explicit override yet, under
 "Also configurable", precisely so it doesn't have to be discovered by reading source: a pseudo-command
 names an emulator *behaviour*, not a program, so there is no other way to learn it is even settable.
 
@@ -226,6 +241,7 @@ What a fresh install starts from, and what `loadSafeguardsSettings()` falls back
 | `true`, `false` | always `allow` (shell no-ops; overridable like any command) |
 | `cp`, `git`, `mv`, `rm` | `ask` |
 | `read-outside` (pseudo-command, see above) | `deny` |
+| `mcp` (pseudo-command, see "MCP tools") | `ask` |
 
 **Every program in a chain is checked, not just the first.** Each pipe stage and statement is
 checked separately, and so is what a wrapper runs: `time` has its own entry and the command it times

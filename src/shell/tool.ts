@@ -45,7 +45,8 @@ function describeCommandPolicy(): string {
 	// Pseudo-commands are behaviours, not programs; "disabled: read-outside" would read as a command.
 	const pseudo = PSEUDO_COMMANDS as readonly string[];
 	const names = [...new Set([...builtins, ...Object.keys(settings.commands)])].filter(
-		(name) => !pseudo.includes(name),
+		// Per-server MCP entries (mcp__<server>) are not shell commands either.
+		(name) => !pseudo.includes(name) && !name.startsWith("mcp__"),
 	);
 	const withState = (state: string) =>
 		names.filter((name) => commandState(name, settings, SUPPORTED_COMMANDS) === state);

@@ -80,6 +80,7 @@ export const DEFAULT_SAFEGUARDS_SETTINGS: SafeguardsSettings = {
 		grep: "allow",
 		head: "allow",
 		ls: "allow",
+		mcp: "ask",
 		mkdir: "allow",
 		mv: "ask",
 		printf: "allow",
@@ -117,7 +118,47 @@ export const REDIRECT_COMMAND = "redirect";
  * outside the project (write, edit) stays refused whatever this says.
  */
 export const READ_OUTSIDE_COMMAND = "read-outside";
-export const PSEUDO_COMMANDS = [REDIRECT_COMMAND, READ_OUTSIDE_COMMAND] as const;
+/**
+ * Calls of MCP tools (pi's built-in MCP: servers from the agent directory's
+ * mcp.json), direct or from codemode scripts - confirm-guard.ts. Shipped "ask":
+ * an MCP server is an external program or service the path sandbox cannot see
+ * into. A per-server entry `mcp__<server>` (mcpPolicyKey) overrides it.
+ */
+export const MCP_COMMAND = "mcp";
+export const PSEUDO_COMMANDS = [REDIRECT_COMMAND, READ_OUTSIDE_COMMAND, MCP_COMMAND] as const;
+
+/** pi's MCP resource tools, which reach every server with resources (core/mcp-servers.ts). */
+const MCP_RESOURCE_TOOLS = new Set(["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"]);
+
+/** Whether a tool comes from MCP: `mcp__<server>__<tool>` or a resource tool (pi's isMcpToolName). */
+export function isMcpTool(name: string): boolean {
+	return name.startsWith("mcp__") || MCP_RESOURCE_TOOLS.has(name);
+}
+
+/**
+ * The safeguards.json key for one server's policy: pi's namespace for it
+ * (pi-mcp naming.ts mcpNamespace), so `dev-radius` -> `mcp__dev_radius`, the
+ * prefix of every tool name of that server.
+ */
+export function mcpPolicyKey(server: string): string {
+	return `mcp__${server.replace(/-/g, "_")}`;
+}
+
+/**
+ * The effective state of one MCP tool call: the entry of the server whose
+ * namespace prefixes the tool name (longest match, so `mcp__a_b` wins over
+ * `mcp__a` for `mcp__a_b__x`), else the `mcp` entry, else its shipped "ask".
+ * Resource tools reach every server, so only `mcp` applies to them.
+ */
+export function mcpToolState(toolName: string, settings: SafeguardsSettings): CommandState {
+	let best: string | null = null;
+	for (const key of Object.keys(settings.commands)) {
+		if (!key.startsWith("mcp__") || !toolName.startsWith(`${key}__`)) continue;
+		if (best === null || key.length > best.length) best = key;
+	}
+	if (best !== null) return settings.commands[best];
+	return settings.commands[MCP_COMMAND] ?? DEFAULT_SAFEGUARDS_SETTINGS.commands[MCP_COMMAND] ?? "ask";
+}
 
 export function getSafeguardsJsonPath(): string {
 	return process.env.PI_SAFEGUARDS_JSON_PATH || join(getAgentDir(), "safeguards.json");

@@ -377,4 +377,42 @@ describe("confirm guard", () => {
 			expect(confirm).not.toHaveBeenCalled();
 		});
 	});
+
+	describe("MCP tools", () => {
+		const ui = (answer: boolean) => ({
+			hasUI: true,
+			ui: { confirm: vi.fn(async (_t: string, _m: string) => answer) },
+		});
+
+		it("asks by default, for server tools and resource tools alike", async () => {
+			rmSync(settingsPath, { force: true });
+			for (const tool of ["mcp__docs__search", "read_mcp_resource"]) {
+				const ctx = ui(false);
+				const result = await guard()(tool, { q: "x" }, ctx);
+				expect(ctx.ui.confirm).toHaveBeenCalledOnce();
+				expect(ctx.ui.confirm.mock.calls[0]?.[1]).toContain(tool);
+				expect(result?.block).toBe(true);
+			}
+		});
+
+		it("follows the mcp entry, and a per-server entry over it (longest namespace wins)", async () => {
+			writeSettings({
+				commands: { mcp: "deny", mcp__docs: "allow", mcp__dev: "deny", mcp__dev_radius: "allow" },
+				defaultPolicy: "ask",
+			});
+			const ctx = ui(true);
+			expect(await guard()("mcp__docs__search", {}, ctx)).toBeUndefined();
+			expect(await guard()("mcp__dev_radius__query", {}, ctx)).toBeUndefined();
+			expect((await guard()("mcp__dev__query", {}, ctx))?.block).toBe(true);
+			expect((await guard()("mcp__other__x", {}, ctx))?.block).toBe(true);
+			expect((await guard()("list_mcp_resources", {}, ctx))?.block).toBe(true);
+			expect(ctx.ui.confirm).not.toHaveBeenCalled();
+		});
+
+		it("does not confuse a server whose name only starts like another", async () => {
+			writeSettings({ commands: { mcp: "allow", mcp__doc: "deny" }, defaultPolicy: "ask" });
+			expect(await guard()("mcp__docs__search", {}, ui(true))).toBeUndefined();
+			expect((await guard()("mcp__doc__search", {}, ui(true)))?.block).toBe(true);
+		});
+	});
 });

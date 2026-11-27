@@ -22,7 +22,7 @@
  */
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { commandState, loadSafeguardsSettings, type SafeguardsSettings } from "./settings.ts";
+import { commandState, isMcpTool, loadSafeguardsSettings, mcpToolState, type SafeguardsSettings } from "./settings.ts";
 import { SUPPORTED_COMMANDS } from "./shell/execute.ts";
 import { programsIn } from "./shell/plan.ts";
 
@@ -88,6 +88,18 @@ export function registerConfirmGuard(pi: ExtensionAPI, settingsPath?: string): v
 			if (shellState !== "ask") return undefined;
 			const input = event.input as { command?: string } | undefined;
 			return confirmOrBlock(ctx, `Der Agent möchte in PowerShell ausführen:\n\n${input?.command ?? ""}`);
+		}
+
+		// MCP tools (pi's built-in MCP). Calls made from codemode scripts arrive here too,
+		// with parentToolCallId, so a script cannot reach a tool the policy denies.
+		if (isMcpTool(event.toolName)) {
+			const mcpState = mcpToolState(event.toolName, settings);
+			if (mcpState === "deny") {
+				return { block: true, reason: `MCP-Werkzeug '${event.toolName}' ist deaktiviert (Einstellungen).` };
+			}
+			if (mcpState !== "ask") return undefined;
+			const argsText = JSON.stringify(event.input ?? {}, null, 2);
+			return confirmOrBlock(ctx, `Der Agent möchte das MCP-Werkzeug "${event.toolName}" aufrufen:\n\n${argsText}`);
 		}
 
 		if (NATIVE_TOOLS_WITH_BASH_EQUIVALENT.has(event.toolName)) {
