@@ -19,10 +19,12 @@ import {
 	readSync,
 	renameSync,
 	rmSync,
+	type Stats,
 	statSync,
 } from "node:fs";
-import { basename, dirname, join, relative, resolve } from "node:path";
-import { isBlocked, isOutside, isSpilled, pathKey } from "../paths.ts";
+import { userInfo } from "node:os";
+import { basename, dirname, join, relative } from "node:path";
+import { isBlocked, isOutside, isSpilled, pathKey, resolvePath } from "../paths.ts";
 import { globToRegex, parseLineCount } from "./parse.ts";
 import { execRipgrepGrep } from "./ripgrep.ts";
 
@@ -36,7 +38,7 @@ import { execRipgrepGrep } from "./ripgrep.ts";
 function expandGlob(pattern: string, cwd: string): string[] {
 	if (!/[*?]/.test(pattern)) return [pattern];
 
-	const full = resolve(cwd, pattern);
+	const full = resolvePath(cwd, pattern);
 	const dir = dirname(full);
 	const regex = globToRegex(basename(full));
 
@@ -451,7 +453,7 @@ export function execGrep(args: string[], cwd: string, root: string, stdin: strin
 		} else {
 			// A shell expands `dir/*.vb` before grep ever sees it; nothing did
 			// here, so the literal name was reported as "No such file".
-			for (const expanded of expandGlob(arg, cwd)) targets.push(resolve(cwd, expanded));
+			for (const expanded of expandGlob(arg, cwd)) targets.push(resolvePath(cwd, expanded));
 		}
 	}
 
@@ -596,7 +598,7 @@ export function execSed(args: string[], cwd: string, root: string, stdin: string
 		const arg = args[i];
 		if (arg.startsWith("-") && arg.length === 2) continue; // -n and unknown short flags
 		if (script === null) script = arg;
-		else path = resolve(cwd, arg);
+		else path = resolvePath(cwd, arg);
 	}
 
 	if (!script) return "(sed: no script)";
@@ -673,7 +675,7 @@ export function execWc(args: string[], cwd: string, root: string, stdin: string 
 		let totalWords = 0;
 		let totalBytes = 0;
 		for (const file of files) {
-			const path = resolve(cwd, file);
+			const path = resolvePath(cwd, file);
 			if (isBlocked(path, root)) {
 				rows.push(`Access denied: ${file}`);
 				continue;
@@ -720,7 +722,7 @@ export function execUniq(args: string[], cwd: string, root: string, stdin: strin
 
 	let content: string;
 	if (file) {
-		const path = resolve(cwd, file);
+		const path = resolvePath(cwd, file);
 		if (isBlocked(path, root)) return "Access denied: path outside project.";
 		const read = readFileSafe(path);
 		if (read === null) return `uniq: ${file}: No such file or directory`;
@@ -779,7 +781,7 @@ export function execHead(args: string[], cwd: string, root: string, stdin: strin
 
 	const sections: string[] = [];
 	for (const file of files) {
-		const path = resolve(cwd, file);
+		const path = resolvePath(cwd, file);
 		if (isBlocked(path, root)) {
 			sections.push("Access denied: path outside project.");
 			continue;
@@ -811,7 +813,7 @@ export function execTail(args: string[], cwd: string, root: string, stdin: strin
 
 	const sections: string[] = [];
 	for (const file of files) {
-		const path = resolve(cwd, file);
+		const path = resolvePath(cwd, file);
 		if (isBlocked(path, root)) {
 			sections.push("Access denied: path outside project.");
 			continue;
@@ -849,7 +851,7 @@ export function execSort(args: string[], cwd: string, root: string, stdin: strin
 
 	let content: string;
 	if (file) {
-		const path = resolve(cwd, file);
+		const path = resolvePath(cwd, file);
 		if (isBlocked(path, root)) return "Access denied: path outside project.";
 		const read = readFileSafe(path);
 		if (read === null) return `sort: ${file}: No such file or directory`;
@@ -966,7 +968,7 @@ function findWalk(
 		// grep -r could see).
 		if (entry.name === ".git" || entry.name === "node_modules") continue;
 		const full = join(dir, entry.name);
-		if (isOutside(full, root)) continue;
+		if (isBlocked(full, root)) continue;
 		const isDir = entry.isDirectory();
 		const typeOk = !typeFilter || (typeFilter === "f" && entry.isFile()) || (typeFilter === "d" && isDir);
 		const nameOk = !nameRegex || nameRegex.test(entry.name);
@@ -986,8 +988,8 @@ export function execFind(args: string[], cwd: string, root: string): string {
 		else if (args[i] === "-type" && i + 1 < args.length) typeFilter = args[++i];
 		else if (args[i] === "-maxdepth" && i + 1 < args.length) maxDepth = Number.parseInt(args[++i], 10);
 		else if (!args[i].startsWith("-")) {
-			const candidate = resolve(cwd, args[i]);
-			if (!isOutside(candidate, root)) dir = candidate;
+			const candidate = resolvePath(cwd, args[i]);
+			if (!isBlocked(candidate, root)) dir = candidate;
 		}
 	}
 
@@ -1004,31 +1006,143 @@ export function execCat(args: string[], cwd: string, root: string, stdin: string
 	if (files.length === 0) return stdin ?? "";
 	return files
 		.map((file) => {
-			const path = resolve(cwd, file);
+			const path = resolvePath(cwd, file);
 			if (isBlocked(path, root)) return `Access denied: ${file}`;
 			return readFileSafe(path) ?? `cat: ${file}: No such file or directory`;
 		})
 		.join("\n");
 }
 
-export function execLs(args: string[], cwd: string, root: string): string {
-	const dirOnly = args.slice(1).some((arg) => arg.startsWith("-") && arg !== "-" && arg.includes("d"));
-	const target = args.find((arg, i) => i > 0 && !arg.startsWith("-"));
-	const path = resolve(cwd, target ?? ".");
-	if (isBlocked(path, root)) return "Access denied: path outside project.";
-	try {
-		const stat = statSync(path);
-		// readdirSync on a file throws ENOTDIR - that reads as "does not exist"
-		// to a model, even though the file is right there; real `ls` on a file
-		// argument just echoes its name back. -d asks for the same treatment on
-		// a directory too: name it, don't list what's inside it.
-		if (dirOnly || !stat.isDirectory()) return target ?? ".";
-		return readdirSync(path, { withFileTypes: true })
-			.map((entry) => (entry.isDirectory() ? `${entry.name}/` : entry.name))
-			.join("\n");
-	} catch {
-		return `ls: ${target ?? "."}: No such file or directory`;
+const LS_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function lsSize(size: number, human: boolean): string {
+	if (!human || size < 1024) return String(size);
+	const units = ["K", "M", "G", "T"];
+	let value = size;
+	let unit = -1;
+	while (value >= 1024 && unit < units.length - 1) {
+		value /= 1024;
+		unit++;
 	}
+	return `${value < 10 ? (Math.ceil(value * 10) / 10).toFixed(1) : Math.ceil(value)}${units[unit]}`;
+}
+
+/** One `ls -l` line, in GNU's column order (mode links user group size date name). */
+function lsLongLine(name: string, stat: Stats, human: boolean, user: string): string {
+	const dir = stat.isDirectory();
+	const writable = (stat.mode & 0o200) !== 0;
+	const mode = `${dir ? "d" : "-"}r${writable ? "w" : "-"}${dir ? "x" : "-"}r-${dir ? "x" : "-"}r-${dir ? "x" : "-"}`;
+	const mtime = stat.mtime;
+	const recent = Math.abs(Date.now() - mtime.getTime()) < 182 * 86_400_000;
+	const when = `${LS_MONTHS[mtime.getMonth()]} ${String(mtime.getDate()).padStart(2)} ${
+		recent
+			? `${String(mtime.getHours()).padStart(2, "0")}:${String(mtime.getMinutes()).padStart(2, "0")}`
+			: ` ${mtime.getFullYear()}`
+	}`;
+	return `${mode} 1 ${user} ${user} ${lsSize(Number(stat.size), human).padStart(human ? 5 : 8)} ${when} ${name}`;
+}
+
+/**
+ * `ls [-l] [-d] [-h] [-t] [-S] [-r] [-a] [-1] [PATH...]`. Several operands work like
+ * GNU ls: files first, then each directory under a `name:` header. A short listing
+ * marks directories with a trailing `/`; -a is accepted (dot entries are always
+ * listed, as before).
+ */
+export function execLs(args: string[], cwd: string, root: string): string {
+	let long = false;
+	let dirOnly = false;
+	let human = false;
+	let sortBy: "name" | "time" | "size" = "name";
+	let reverse = false;
+	const operands: string[] = [];
+	for (const arg of args.slice(1)) {
+		if (arg.startsWith("-") && arg !== "-") {
+			if (arg === "--directory") dirOnly = true;
+			else if (arg === "--human-readable") human = true;
+			for (const flag of shortFlags(arg)) {
+				if (flag === "l") long = true;
+				else if (flag === "d") dirOnly = true;
+				else if (flag === "h") human = true;
+				else if (flag === "t") sortBy = "time";
+				else if (flag === "S") sortBy = "size";
+				else if (flag === "r") reverse = true;
+				// a, A, 1, F and the rest: nothing to change
+			}
+		} else operands.push(arg);
+	}
+	const targets = operands.length > 0 ? expandArgs(operands, cwd) : ["."];
+	let user = "user";
+	try {
+		user = userInfo().username || user;
+	} catch {
+		// keep the placeholder
+	}
+
+	type Entry = { name: string; stat: Stats };
+	const order = (entries: Entry[]) => {
+		const sorted = [...entries].sort((a, b) => {
+			if (sortBy === "time") return b.stat.mtimeMs - a.stat.mtimeMs;
+			if (sortBy === "size") return Number(b.stat.size) - Number(a.stat.size);
+			return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+		});
+		return reverse ? sorted.reverse() : sorted;
+	};
+	const line = (entry: Entry, short: string) => (long ? lsLongLine(entry.name, entry.stat, human, user) : short);
+
+	const errors: string[] = [];
+	const files: Entry[] = [];
+	const dirs: Entry[] = [];
+	for (const target of targets) {
+		const path = resolvePath(cwd, target);
+		if (isBlocked(path, root)) {
+			errors.push("Access denied: path outside project.");
+			continue;
+		}
+		try {
+			const stat = statSync(path);
+			// readdirSync on a file throws ENOTDIR - that reads as "does not exist" to a
+			// model, even though the file is right there; real `ls` on a file argument
+			// echoes its name back. -d asks for the same treatment on a directory.
+			if (dirOnly || !stat.isDirectory()) files.push({ name: target, stat });
+			else dirs.push({ name: target, stat });
+		} catch {
+			errors.push(`ls: ${target}: No such file or directory`);
+		}
+	}
+
+	const sections: string[] = [];
+	if (errors.length > 0) sections.push(errors.join("\n"));
+	if (files.length > 0)
+		sections.push(
+			order(files)
+				.map((entry) => line(entry, entry.name))
+				.join("\n"),
+		);
+	const headed = targets.length > 1;
+	for (const dir of order(dirs)) {
+		const path = resolvePath(cwd, dir.name);
+		const entries: Entry[] = [];
+		try {
+			for (const dirent of readdirSync(path, { withFileTypes: true })) {
+				try {
+					entries.push({ name: dirent.name, stat: statSync(join(path, dirent.name)) });
+				} catch {
+					// vanished or unreadable: skip, as ls would report and go on
+				}
+			}
+		} catch {
+			sections.push(`ls: cannot open directory '${dir.name}'`);
+			continue;
+		}
+		const sorted = sortBy === "name" && !reverse && !long ? entries : order(entries);
+		const body = sorted.map((entry) => line(entry, entry.stat.isDirectory() ? `${entry.name}/` : entry.name));
+		if (long) {
+			const blocks = entries.reduce((sum, entry) => sum + Math.ceil(Number(entry.stat.size) / 1024), 0);
+			body.unshift(`total ${blocks}`);
+		}
+		sections.push(headed ? `${dir.name}:\n${body.join("\n")}` : body.join("\n"));
+	}
+	return sections.join(headed ? "\n\n" : "\n");
 }
 
 /** `-r`/`-R` recurses into directories, `-f` silences missing/blocked targets. */
@@ -1050,7 +1164,7 @@ export function execRm(args: string[], cwd: string, root: string): string {
 
 	const rows: string[] = [];
 	for (const target of expandArgs(targets, cwd)) {
-		const path = resolve(cwd, target);
+		const path = resolvePath(cwd, target);
 		if (isBlocked(path, root)) {
 			if (!force) rows.push(`Access denied: "${target}" is outside the project directory.`);
 			continue;
@@ -1087,7 +1201,7 @@ export function execMkdir(args: string[], cwd: string, root: string): string {
 
 	const rows: string[] = [];
 	for (const target of targets) {
-		const path = resolve(cwd, target);
+		const path = resolvePath(cwd, target);
 		if (isBlocked(path, root)) {
 			rows.push(`Access denied: "${target}" is outside the project directory.`);
 			continue;
@@ -1141,7 +1255,7 @@ export function execCp(args: string[], cwd: string, root: string): string {
 
 	const dest = positional[positional.length - 1];
 	const sources = positional.slice(0, -1);
-	const destPath = resolve(cwd, dest);
+	const destPath = resolvePath(cwd, dest);
 	if (isBlocked(destPath, root)) return `Access denied: "${dest}" is outside the project directory.`;
 
 	let destIsDir = false;
@@ -1154,7 +1268,7 @@ export function execCp(args: string[], cwd: string, root: string): string {
 
 	const rows: string[] = [];
 	for (const source of sources) {
-		const sourcePath = resolve(cwd, source);
+		const sourcePath = resolvePath(cwd, source);
 		if (isBlocked(sourcePath, root)) {
 			rows.push(`Access denied: "${source}" is outside the project directory.`);
 			continue;
@@ -1202,7 +1316,7 @@ export function execMv(args: string[], cwd: string, root: string): string {
 
 	const dest = positional[positional.length - 1];
 	const sources = positional.slice(0, -1);
-	const destPath = resolve(cwd, dest);
+	const destPath = resolvePath(cwd, dest);
 	if (isBlocked(destPath, root)) return `Access denied: "${dest}" is outside the project directory.`;
 
 	let destIsDir = false;
@@ -1215,7 +1329,7 @@ export function execMv(args: string[], cwd: string, root: string): string {
 
 	const rows: string[] = [];
 	for (const source of sources) {
-		const sourcePath = resolve(cwd, source);
+		const sourcePath = resolvePath(cwd, source);
 		if (isBlocked(sourcePath, root)) {
 			rows.push(`Access denied: "${source}" is outside the project directory.`);
 			continue;

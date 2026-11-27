@@ -13,9 +13,9 @@
  */
 
 import { appendFileSync, statSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { isBlocked, isOutside } from "../paths.ts";
+import { isBlocked, mapVirtualPath, resolvePath } from "../paths.ts";
 import { commandState, loadSafeguardsSettings, REDIRECT_COMMAND, type SafeguardsSettings } from "../settings.ts";
+import { execAwk } from "./awk.ts";
 import {
 	execCat,
 	execCp,
@@ -37,6 +37,7 @@ import { execExternalResult } from "./external.ts";
 import { execGitResult } from "./git.ts";
 import { type CdResult, type Hooks, interpret, type SegmentResult, type Word } from "./interpreter.ts";
 import { commandChain, type RedirectSpec } from "./parse.ts";
+import { execCut, execDate, execDiff } from "./text-commands.ts";
 import { execWhich } from "./which.ts";
 
 /** Commands available in the emulator, for the tool description and the refusal message. */
@@ -62,6 +63,10 @@ export const SUPPORTED_COMMANDS = [
 	"time",
 	"git",
 	"which",
+	"diff",
+	"date",
+	"cut",
+	"awk",
 ] as const;
 
 /** Commands whose output is whatever the model told them to print, not a report that could be an error. */
@@ -180,18 +185,42 @@ function executeSegment(
 				break;
 			case "which":
 				return execWhich(args, cwd, SUPPORTED_COMMANDS);
+			case "diff":
+				return execDiff(args, cwd, root, stdin);
+			case "date":
+				return execDate(args, cwd, root);
+			case "cut":
+				return execCut(args, cwd, root, stdin);
+			case "awk":
+				return execAwk(args, cwd, root, stdin);
 			case "git":
 				return execGitResult(args, cwd, stdin);
 			default:
 				// Not one of the emulated commands, and not denied (checked above) -
 				// so its state is "ask" (already approved) or "allow": run it for
 				// real, without a shell.
-				return execExternalResult(args, cwd, stdin);
+				// `/tmp/x` means the emulator's temp dir (paths.ts TMP_ROOT) for a
+				// real program too, so a script written there can be run from there.
+				return execExternalResult(
+					args.map((arg, index) => (index === 0 ? arg : mapTmpArgument(arg))),
+					cwd,
+					stdin,
+				);
 		}
 		return { output, status: builtinStatus(program, output), exact: program === "printf" };
 	} catch (error) {
 		return { output: `Error in ${program}: ${(error as Error).message}`, status: 1 };
 	}
+}
+
+/** `/tmp/...` as a whole argument, or as the value of `--opt=/tmp/...`, rewritten to TMP_ROOT. */
+function mapTmpArgument(arg: string): string {
+	const option = /^(-{1,2}[A-Za-z][\w-]*[=:])(.*)$/s.exec(arg);
+	if (option) {
+		const mapped = mapVirtualPath(option[2]);
+		return mapped === option[2] ? arg : option[1] + mapped;
+	}
+	return mapVirtualPath(arg);
 }
 
 /** `/dev/null` and Windows' `nul` both mean "discard", not "write a file named that". */
@@ -223,7 +252,7 @@ function applyRedirect(
 		return "[bash-emulator] '>' ist deaktiviert (Einstellungen).";
 	}
 
-	const path = resolve(cwd, redirect.target);
+	const path = resolvePath(cwd, redirect.target);
 	if (isBlocked(path, root)) {
 		return `Access denied: "${redirect.target}" is outside the project directory.`;
 	}
@@ -268,7 +297,7 @@ function changeDirectory(arg: string | undefined, cwd: string, root: string, set
 	}
 	if (!arg) return { cwd, output: null, status: 0 };
 
-	const target = resolve(cwd, arg);
+	const target = resolvePath(cwd, arg);
 	// Silently ignored, like a `cd` that would leave the root always was:
 	// the model gets an unrelated tool call to explain the containment,
 	// not this one, since a refusal message here quotes the walked path.
@@ -276,7 +305,7 @@ function changeDirectory(arg: string | undefined, cwd: string, root: string, set
 	// or nonexistent directory needs to say so, or every relative path
 	// after it fails with a confusing "No such file" that names the
 	// wrong command, while the cd itself silently "succeeded".
-	if (isOutside(target, root)) return { cwd, output: null, status: 0 };
+	if (isBlocked(target, root)) return { cwd, output: null, status: 0 };
 	let isDir = false;
 	try {
 		isDir = statSync(target).isDirectory();

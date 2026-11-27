@@ -12,7 +12,7 @@
 
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { type Static, Type } from "typebox";
-import { commandState, loadSafeguardsSettings } from "../settings.ts";
+import { commandState, loadSafeguardsSettings, PSEUDO_COMMANDS } from "../settings.ts";
 import { executeShellCommand, SUPPORTED_COMMANDS } from "./execute.ts";
 import { truncateShellOutput } from "./output.ts";
 
@@ -42,7 +42,11 @@ function describeCommandPolicy(): string {
 	// Effective states, not just the file's entries: a built-in the file
 	// predates (cp) still asks per its shipped default.
 	const builtins = SUPPORTED_COMMANDS as readonly string[];
-	const names = [...new Set([...builtins, ...Object.keys(settings.commands)])];
+	// Pseudo-commands are behaviours, not programs; "disabled: read-outside" would read as a command.
+	const pseudo = PSEUDO_COMMANDS as readonly string[];
+	const names = [...new Set([...builtins, ...Object.keys(settings.commands)])].filter(
+		(name) => !pseudo.includes(name),
+	);
 	const withState = (state: string) =>
 		names.filter((name) => commandState(name, settings, SUPPORTED_COMMANDS) === state);
 	const denied = withState("deny");
@@ -94,8 +98,21 @@ export function createEmulatedBashTool(root: string): ToolDefinition<typeof bash
 			"==> name <== header per file when given more than one), find [-name] [-type f/d] [-maxdepth] " +
 			"(paths are root-relative, like ./src/x; descends into dot-directories too, same as grep -r, " +
 			"except .git and node_modules), cat (reads stdin when given no file, like real cat in " +
-			"a `x | cat` pass-through), ls [-d], cd, rm [-rf], mv, cp [-r] [-n] (copies bytes as they are, so a file keeps its encoding), mkdir [-p], echo, pwd, which [-a] NAME (where a program is found on PATH), true, false. " +
-			"Glob patterns like *.py are expanded for wc, grep, rm, mv and cp. " +
+			"a `x | cat` pass-through), ls [-l] [-d] [-h] [-t] [-S] [-r] [PATH...] (several operands like GNU ls: files, then each " +
+			"directory under a 'name:' header), cd, rm [-rf], mv, cp [-r] [-n] (copies bytes as they are, so a file keeps its encoding), mkdir [-p], echo, pwd, which [-a] NAME (where a program is found on PATH), true, false. " +
+			"diff [-u|-U N] [-q] [-s] [-i] [-w] [-b] [-r] [--strip-trailing-cr] A B (normal format by default, unified with -u; " +
+			"- is stdin; two directories are compared by name; exit status 0 same, 1 different, 2 trouble). " +
+			"date [-u] [-d STRING] [-r FILE] [+FORMAT] (GNU strftime formats, -d takes @epoch, now/yesterday/tomorrow, " +
+			"YYYY-MM-DD [HH:MM[:SS]] and '3 days ago' / '+1 week'; -I[seconds], -R). " +
+			"cut -f LIST [-d C] [-s] [--output-delimiter=S] | -c LIST [--complement]. " +
+			"awk [-F FS] [-v N=V] [-f FILE] 'PROGRAM' [FILE...]: a POSIX awk subset - BEGIN/END, patterns and ranges, fields " +
+			"and NF/NR/FNR/FS/OFS/ORS/RS, arrays with in/delete, if/while/do/for/for-in, next, exit, print, printf, and " +
+			"length substr index split sub gsub match sprintf tolower toupper int sqrt exp log sin cos atan2 rand srand " +
+			"systime strftime. Not available: system(), getline, user-defined functions, and print > file / print | cmd " +
+			"(redirect the whole awk command with > instead). " +
+			"Glob patterns like *.py are expanded for wc, grep, ls, rm, mv and cp. " +
+			"/tmp means a scratch directory under the system temp dir (it is not the drive's C:\\tmp): every " +
+			"command, the file tools and external programs given /tmp/... as an argument all see the same files. " +
 			"git is forwarded to the system-installed git executable (requires git on PATH). " +
 			"time [-p] before a statement times all of it (pipes and redirect included) and prints the wall-clock " +
 			"time after its output, as bash does (real only - user/sys are not measured). time has a policy of its " +
@@ -110,14 +127,16 @@ export function createEmulatedBashTool(root: string): ToolDefinition<typeof bash
 			"Shell variables work within one command: NAME=value (also export NAME=value), then $NAME, " +
 			"$" +
 			"{NAME} or $" +
-			"{NAME:-default}, e.g. F=src/x.vb; grep -n foo $F. They are not passed on to programs. " +
+			"{NAME:-default}, e.g. F=src/x.vb; grep -n foo $F. They are not passed on to programs. $PWD is " +
+			"the current directory (it follows cd). " +
 			"for NAME in WORD...; do ...; done loops work (nestable, globs like *.py expand, $LIST splits into " +
 			"words). A value is only ever data, never re-read as commands. A command name cannot come from a glob " +
 			"result. if/while/case, functions, $(...) and `...` are not supported. " +
 			"Output redirection with > (overwrite) and >> (append) is supported and stays inside the " +
 			"project directory like every other command; writes are UTF-8 — for a file that must keep " +
 			"its original encoding, use the write/edit tools instead. Only stdout redirection is " +
-			"recognised (not 2> to a real file). " +
+			"recognised (not 2> to a real file); 2>&1 is accepted and changes nothing, since stdout and stderr " +
+			"already come back as one stream. An empty stage in a pipe (a | | b) is a syntax error. " +
 			"A heredoc (<<'EOF' ... EOF) is supported as a command's stdin, e.g. for piping a script " +
 			"into python -; it must be the last thing on its line and needs a line containing only the " +
 			"delimiter (whitespace trimmed) to close it - the whole block, including the closing " +

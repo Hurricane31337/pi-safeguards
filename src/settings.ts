@@ -67,9 +67,13 @@ export interface SafeguardsSettings {
  */
 export const DEFAULT_SAFEGUARDS_SETTINGS: SafeguardsSettings = {
 	commands: {
+		awk: "allow",
 		cat: "allow",
 		cd: "allow",
 		cp: "ask",
+		cut: "allow",
+		date: "allow",
+		diff: "allow",
 		echo: "allow",
 		find: "allow",
 		git: "ask",
@@ -80,6 +84,7 @@ export const DEFAULT_SAFEGUARDS_SETTINGS: SafeguardsSettings = {
 		mv: "ask",
 		printf: "allow",
 		pwd: "allow",
+		"read-outside": "deny",
 		rm: "ask",
 		sed: "allow",
 		sort: "allow",
@@ -105,7 +110,14 @@ export const DEFAULT_SAFEGUARDS_SETTINGS: SafeguardsSettings = {
  * exists.
  */
 export const REDIRECT_COMMAND = "redirect";
-export const PSEUDO_COMMANDS = [REDIRECT_COMMAND] as const;
+/**
+ * Reading a path outside the project with the native read-only tools (read,
+ * read_image, grep, find, ls) - path-guard.ts. Shipped "deny", which is what it
+ * always was; "ask" confirms each such call, "allow" lets them through. Writing
+ * outside the project (write, edit) stays refused whatever this says.
+ */
+export const READ_OUTSIDE_COMMAND = "read-outside";
+export const PSEUDO_COMMANDS = [REDIRECT_COMMAND, READ_OUTSIDE_COMMAND] as const;
 
 export function getSafeguardsJsonPath(): string {
 	return process.env.PI_SAFEGUARDS_JSON_PATH || join(getAgentDir(), "safeguards.json");

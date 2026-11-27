@@ -62,8 +62,8 @@ describe("splitByPipes", () => {
 		expect(splitByPipes("grep 'a|b' file")).toEqual(["grep 'a|b' file"]);
 	});
 
-	it("drops empty segments", () => {
-		expect(splitByPipes("ls |  | wc -l")).toEqual(["ls", "wc -l"]);
+	it("keeps an empty stage between pipes, so the interpreter can refuse it", () => {
+		expect(splitByPipes("ls |  | wc -l")).toEqual(["ls", "", "wc -l"]);
 	});
 });
 

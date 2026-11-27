@@ -6,7 +6,7 @@ Three things, all **policy** rather than behaviour:
 
 | Change | Why | How |
 |---|---|---|
-| pi's built-in file tools (`read`, `write`, `edit`, `grep`, `find`, `ls`) refuse paths outside the session's working directory | The IDE hands the agent one solution directory. Nothing above it is part of the task, and a model that wanders out of it is a support case at best. | `tool_call` hook returning `{ block: true, reason }` |
+| pi's built-in file tools (`read`, `write`, `edit`, `grep`, `find`, `ls`) refuse paths outside the session's working directory | The IDE hands the agent one solution directory. Nothing above it is part of the task, and a model that wanders out of it is a support case at best. | `tool_call` hook returning `{ block: true, reason }`; reading outside follows the `read-outside` policy (see "Reading outside the project and /tmp") |
 | `bash` is a pure-Node emulator over a fixed command whitelist instead of a real shell | Windows has no `grep`/`sed`/`wc`, and a real shell would make every other guard here decorative: one `sh -c` and the path sandbox is gone. The whitelist gives the model no path to arbitrary code execution. | `pi.registerTool` under the name `bash`, replacing the built-in |
 | `grep` searches UTF-8 and Windows-1252 files alike, with count/files modes and totals | pi's grep hands rg the pattern as-is: on a legacy tree every non-ASCII pattern is a silent false negative and legacy lines print as `J?rg`. A model that gets "No matches found" for `Einträge` concludes the text is not there. | `pi.registerTool` under the name `grep` (`src/grep/`), see "The grep tool" below |
 
@@ -63,8 +63,14 @@ mode, as rg and the grep tool skip it; binary stdin reports `grep: (standard inp
 `head -n`, `tail -n` (both accept one or more file arguments, or stdin, with an `==> name <==` header
 per file when given more than one), `find [-name] [-type f/d] [-maxdepth]` (root-relative paths, like
 `./src/x.ts`), `cat` (reads stdin when given no file, like real `cat` in a `x | cat` pass-through),
-`ls [-d]`, `rm [-rf]`, `mv`, `cp [-r] [-n]` (a byte-for-byte copy, so a Windows-1252 file stays
-Windows-1252; a directory needs `-r`, like real `cp`), `mkdir [-p]`, `echo`, `pwd`, `git`, `time [-p]` (a keyword in front of a statement, as in bash: times the
+`ls [-l] [-d] [-h] [-t] [-S] [-r] [PATH...]` (several operands like GNU ls: files first, then each directory
+under a `name:` header; `-l` prints GNU's columns, mode links user group size date name), `rm [-rf]`, `mv`, `cp [-r] [-n]` (a byte-for-byte copy, so a Windows-1252 file stays
+Windows-1252; a directory needs `-r`, like real `cp`), `mkdir [-p]`, `echo`, `pwd`, `diff [-u|-U N] [-q] [-s] [-i] [-w] [-b] [-r] [--strip-trailing-cr] A B` (normal
+format by default; linear-space Myers, which gives up on a minimal diff past 2000 edit steps in one region and reports
+that region as one block; `-` is stdin; exit status 0/1/2), `date [-u] [-d STRING] [-r FILE] [+FORMAT]` (GNU strftime
+with the `-_0^` flags; `-d` takes `@epoch`, now/yesterday/tomorrow, `YYYY-MM-DD [HH:MM[:SS]]` and relative items like
+`3 days ago`; `-I`, `-R`, `--rfc-3339`), `cut -f/-c LIST [-d C] [-s] [--complement] [--output-delimiter=S]`, `awk`
+(see below), `git`, `time [-p]` (a keyword in front of a statement, as in bash: times the
 whole pipeline and prints `real` after the output; user/sys are not measured, since they would cover this Node
 process and not the rg/git children), `|` chaining, `>`/`>>` output redirection, and a `<<'EOF' ... EOF`
 heredoc as a command's stdin.
@@ -75,6 +81,17 @@ default is `ask`, so the model is not silently refused and not silently allowed 
 it is asked about by name every time. Set `defaultPolicy` to `deny` (or override a specific one of
 them) for the old refuse-outright behaviour.
 
+### awk (`src/shell/awk.ts`)
+
+A POSIX awk subset interpreted in-process: BEGIN/END, `pattern { action }`, `/regex/`, range patterns, fields with
+`$0` rebuilt on assignment, NR NF FNR FS OFS ORS RS FILENAME SUBSEP RSTART RLENGTH, associative arrays (`a[i,j]`, `in`,
+`delete`), if/else, while, do, for, for-in, break, continue, next, nextfile, exit, print, printf, and length substr
+index split sub gsub match sprintf tolower toupper int sqrt exp log sin cos atan2 rand srand systime strftime.
+Options `-F`, `-v`, `-f`. Containment is what is left out: no `system()`, no `getline`, no user-defined functions,
+no `print > file` or `print | "cmd"` (only `/dev/stdout` and `/dev/stderr`); input files go through the sandbox like
+every other command, and a program is stopped after 5 million steps. A CR before a newline is dropped from each
+record, so a CRLF file's last field does not end in `\r`.
+
 ### Variables, loops and exit status (`src/shell/interpreter.ts`)
 
 One small interpreter sits under the commands, and it is the **only** place a command string is
@@ -84,6 +101,9 @@ recorded. Two parsers for one language eventually disagree, and the gap is where
 
 Supported:
 
+- `$PWD` is the current directory, forward slashes, and follows `cd`.
+- `2>&1` is accepted as a no-op (stdout and stderr already come back as one stream), and an empty pipe stage
+  (`a | | b`) is a syntax error rather than silently skipped.
 - `NAME=value` (and `export NAME=value`), then `$NAME`, `${NAME}`, `${NAME:-default}` and `$?` in words and
   double quotes. An unquoted expansion splits into words, a quoted one stays whole, single quotes expand
   nothing. `F=src/x.vb; grep -n foo $F` works.
@@ -136,6 +156,21 @@ line used to get dispatched - and refused - as its own "command"). Writes made t
 way are plain UTF-8; for a file that must keep its original encoding, use the `write`/`edit` tools
 instead, same as for `>`.
 
+## Reading outside the project and /tmp
+
+**`read-outside`** is a pseudo-command in `safeguards.json` (`READ_OUTSIDE_COMMAND`, `src/settings.ts`) that decides
+what happens when a *read-only* native tool (`read`, `read_image`, `grep`, `find`, `ls`) names a path outside the
+working directory: `deny` (the shipped default, and the old behaviour), `ask` (a confirm dialog per call, failing
+closed without a UI) or `allow`. `write` and `edit` outside the project stay refused whatever it says, and the
+bash emulator's own commands keep to the project as before.
+
+**`/tmp`** means `TMP_ROOT` = `<os temp dir>/pi-tmp` (`src/paths.ts`). On Windows `/tmp/x` used to resolve to
+`C:\tmp\x`, outside the project, so `cat > /tmp/test.ps1` was refused. Now `/tmp` and `/tmp/...` are mapped in
+one place (`mapVirtualPath`): by every emulated command (`resolvePath`), by the path guard, which rewrites the
+tool's input so pi's `read`/`write`/`edit` see the real path, and for external programs, whose arguments
+`/tmp/...` (or `--opt=/tmp/...`) are rewritten before spawning. TMP_ROOT is the one writable place outside the
+project (`isBlocked` exempts it); the rest of the temp dir stays out of reach.
+
 ## Why this is not in pi-improved
 
 `pi-improved` is installed globally (`pi install ./pi-improved`) and is therefore loaded by every
@@ -173,7 +208,7 @@ change made through `/safeguards` takes effect on the very next `bash`/`grep`/`f
 same session — no restart needed.
 
 `/safeguards` with no arguments also lists every **pseudo-command** (`PSEUDO_COMMANDS` in
-`src/settings.ts` — today just `"redirect"`, see below) that has no explicit override yet, under
+`src/settings.ts` — `"redirect"` and `"read-outside"`, see below) that has no explicit override yet, under
 "Also configurable", precisely so it doesn't have to be discovered by reading source: a pseudo-command
 names an emulator *behaviour*, not a program, so there is no other way to learn it is even settable.
 
@@ -187,9 +222,10 @@ What a fresh install starts from, and what `loadSafeguardsSettings()` falls back
 
 | Command | State |
 |---|---|
-| `cat`, `cd`, `echo`, `find`, `grep`, `head`, `ls`, `mkdir`, `printf`, `pwd`, `sed`, `sort`, `tail`, `time`, `uniq`, `wc`, `which` | `allow` |
+| `awk`, `cat`, `cd`, `cut`, `date`, `diff`, `echo`, `find`, `grep`, `head`, `ls`, `mkdir`, `printf`, `pwd`, `sed`, `sort`, `tail`, `time`, `uniq`, `wc`, `which` | `allow` |
 | `true`, `false` | always `allow` (shell no-ops; overridable like any command) |
 | `cp`, `git`, `mv`, `rm` | `ask` |
+| `read-outside` (pseudo-command, see above) | `deny` |
 
 **Every program in a chain is checked, not just the first.** Each pipe stage and statement is
 checked separately, and so is what a wrapper runs: `time` has its own entry and the command it times

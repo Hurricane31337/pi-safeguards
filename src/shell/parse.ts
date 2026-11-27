@@ -179,7 +179,7 @@ export function splitItems(command: string): Item[] {
 	return items;
 }
 
-/** Split a command string on `|`, respecting single and double quotes. */
+/** Split a command string on `|`, respecting single and double quotes. Empty stages are kept when there is a pipe. */
 export function splitByPipes(command: string): string[] {
 	const parts: string[] = [];
 	let current = "";
@@ -196,7 +196,10 @@ export function splitByPipes(command: string): string[] {
 		current += char;
 	}
 	parts.push(current);
-	return parts.map((part) => part.trim()).filter((part) => part.length > 0);
+	const trimmed = parts.map((part) => part.trim());
+	// A lone command stays as it was (`""` -> nothing); with a pipe in it an empty
+	// stage is kept, so the interpreter can report `a | | b` as the syntax error it is.
+	return trimmed.length === 1 ? trimmed.filter((part) => part.length > 0) : trimmed;
 }
 
 /**

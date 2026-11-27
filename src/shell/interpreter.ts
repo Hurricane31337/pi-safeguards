@@ -29,8 +29,8 @@
  */
 
 import { readdirSync, statSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
-import { isOutside } from "../paths.ts";
+import { isAbsolute } from "node:path";
+import { isBlocked, resolvePath } from "../paths.ts";
 import {
 	type Connector,
 	extractHeredocs,
@@ -355,7 +355,7 @@ function expandGlob(pattern: string, cwd: string, root: string): string[] {
 			}
 			let names: string[];
 			try {
-				const dir = resolve(cwd, prefix || ".");
+				const dir = resolvePath(cwd, prefix || ".");
 				names = readdirSync(dir, { withFileTypes: true })
 					.filter((entry) => last || entry.isDirectory())
 					.map((entry) => entry.name);
@@ -373,8 +373,8 @@ function expandGlob(pattern: string, cwd: string, root: string): string[] {
 	}
 
 	const found = prefixes.filter((candidate) => {
-		const path = resolve(cwd, candidate);
-		if (isOutside(path, root)) return false;
+		const path = resolvePath(cwd, candidate);
+		if (isBlocked(path, root)) return false;
 		try {
 			statSync(path);
 			return true;
@@ -419,7 +419,8 @@ function emit(run: Run, text: string, exact: boolean): void {
 	run.lastExact = exact;
 }
 
-const NULL_REDIRECT = /\s+2>\/dev\/null|\s+>\s*\/dev\/null|\s+2>\s*nul\b|\s+>\s*nul\b/gi;
+// `2>&1` is a no-op: the emulator already returns stdout and stderr as one stream.
+const NULL_REDIRECT = /\s+2>&1(?=\s|$)|\s+2>\/dev\/null|\s+>\s*\/dev\/null|\s+2>\s*nul\b|\s+>\s*nul\b/gi;
 
 function runBlock(block: Block, run: Run): void {
 	for (let i = 0; i < block.length; i++) {
@@ -477,13 +478,19 @@ function runSimple(text: string, run: Run): void {
 	}
 }
 
+/** The working directory, and `$PWD` with it (forward slashes, as `pwd` prints it). */
+function setCwd(run: Run, cwd: string): void {
+	run.cwd = cwd;
+	run.scope.vars.set("PWD", { value: cwd.replace(/\\/g, "/"), tainted: false });
+}
+
 /** One statement's output, or null for none. */
 function runStatement(statement: string, run: Run): Emitted | null {
 	const cdMatch = statement.match(/^cd(?:\s+(.+))?$/s);
 	if (cdMatch) {
 		const target = cdMatch[1] === undefined ? undefined : expandOne(cdMatch[1].trim(), run.scope).text;
 		const result = run.hooks.cd(target, run.cwd);
-		run.cwd = result.cwd;
+		setCwd(run, result.cwd);
 		run.scope.status = result.status;
 		return result.output === null ? null : { text: result.output, exact: false };
 	}
@@ -525,7 +532,11 @@ function runStatement(statement: string, run: Run): Emitted | null {
 
 	let stdin: string | null = null;
 	let exact = false;
-	for (const segment of splitByPipes(toRun)) {
+	const segments = splitByPipes(toRun);
+	if (segments.length > 1 && segments.some((segment) => segment === "")) {
+		throw new ScriptError("Syntaxfehler: leere Stufe in einer Pipe ('| |' oder '|' am Rand).");
+	}
+	for (const segment of segments) {
 		const heredoc = heredocBodyFor(segment, run.bodies);
 		const cleaned = heredoc.cleaned.replace(NULL_REDIRECT, "").trim();
 		const words = toWords(cleaned, run.scope);
@@ -572,6 +583,7 @@ export function interpret(input: string, cwd: string, root: string, hooks: Hooks
 		lastExact: false,
 		bodies,
 	};
+	setCwd(run, cwd);
 	try {
 		runBlock(block, run);
 	} catch (error) {
